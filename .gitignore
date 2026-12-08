@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite3
+
+# Node / Web / Mobile
+node_modules/
+dist/
+build/
+.expo/
+.expo-shared/
+web-build/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# Environment & Uploads
+.env
+.env.local
+backend/uploads/*
+!backend/uploads/.gitkeep

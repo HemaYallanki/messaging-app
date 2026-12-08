@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "PulseChat",
+    "slug": "pulsechat-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "PulseChat needs microphone access to record voice messages.",
+        "NSPhotoLibraryUsageDescription": "PulseChat needs photo library access to share images and videos."
+      }
+    },
+    "android": {
+      "permissions": ["RECORD_AUDIO", "READ_EXTERNAL_STORAGE"]
+    },
+    "plugins": [
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow PulseChat to access your microphone for voice messages."
+        }
+      ]
+    ]
+  }
+}

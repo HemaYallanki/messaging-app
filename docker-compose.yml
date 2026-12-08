@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulsechat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsechat}
+      POSTGRES_DB: ${POSTGRES_DB:-pulsechat}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulsechat}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-pulsechat}:${POSTGRES_PASSWORD:-pulsechat}@postgres:5432/${POSTGRES_DB:-pulsechat}
+      SECRET_KEY: ${SECRET_KEY:-change-this-in-production-to-a-long-random-secret}
+      UPLOAD_DIR: /app/uploads
+      CORS_ORIGINS: "*"
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  pgdata:
+  uploads_data:
