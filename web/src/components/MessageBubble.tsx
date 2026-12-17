@@ -45,6 +45,7 @@ interface MessageBubbleProps {
   onDeleteForMe: (msg: Message) => void;
   onDeleteForEveryone: (msg: Message) => void;
   onJumpToMessage: (messageId: string) => void;
+  onPreviewImage?: (url: string, name: string) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -67,6 +68,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onDeleteForMe,
   onDeleteForEveryone,
   onJumpToMessage,
+  onPreviewImage,
 }) => {
   const assetUrl = client.resolveAssetUrl(message.attachment_url);
 
@@ -289,9 +291,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         ) : (
           <>
             {message.type === "image" && assetUrl && (
-              <a href={assetUrl} target="_blank" rel="noreferrer">
-                <img className="msg-media-img" src={assetUrl} alt={message.attachment_name || "image"} />
-              </a>
+              <img
+                className="msg-media-img"
+                src={assetUrl}
+                alt={message.attachment_name || "image"}
+                onClick={() =>
+                  onPreviewImage
+                    ? onPreviewImage(assetUrl, message.attachment_name || "Image")
+                    : window.open(assetUrl, "_blank")
+                }
+              />
             )}
             {message.type === "video" && assetUrl && (
               <video className="msg-media-video" controls src={assetUrl} />

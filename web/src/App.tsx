@@ -1,17 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Image as ImageIcon,
   LogOut,
+  MessageSquare,
   MessageSquarePlus,
   Mic,
+  Moon,
+  PanelRight,
   Paperclip,
   Pin,
   Search,
   Send,
   Settings,
+  Smile,
   Square,
   Star,
+  Sun,
   Timer,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -27,6 +34,7 @@ import {
   type WsEvent,
 } from "@pulsechat/shared";
 import { AuthScreen } from "./components/AuthScreen";
+import { ChatInfoDrawer } from "./components/ChatInfoDrawer";
 import { MessageBubble } from "./components/MessageBubble";
 import {
   ForwardModal,
@@ -38,23 +46,34 @@ import {
 } from "./components/Modals";
 
 const API_BASE = import.meta.env.VITE_API_URL || "";
+const COMPOSER_EMOJIS = [
+  "😀", "😂", "😍", "🥳", "😎", "🤔", "🙏",
+  "👍", "🔥", "🎉", "❤️", "💯", "✨", "👏",
+  "🚀", "💡", "📌", "📎", "🔒", "✅", "👀",
+];
 
 export default function App() {
   const client = useMemo(() => new PulseChatClient(API_BASE), []);
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(() => localStorage.getItem("messager_token"));
+  const [theme, setTheme] = useState<"dark" | "light">(
+    () => (localStorage.getItem("messager_theme") as "dark" | "light") || "dark"
+  );
 
   const [users, setUsers] = useState<User[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [convFilter, setConvFilter] = useState("");
+  const [convTab, setConvTab] = useState<"all" | "unread">("all");
 
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [openMenuMsgId, setOpenMenuMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showInfoDrawer, setShowInfoDrawer] = useState(true);
 
   const [typingByConv, setTypingByConv] = useState<Record<string, string[]>>({});
   const [toast, setToast] = useState<string | null>(null);
@@ -66,6 +85,7 @@ export default function App() {
   const [starredModalMsgs, setStarredModalMsgs] = useState<Message[] | null>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
 
   // Voice recording
   const [isRecording, setIsRecording] = useState(false);
@@ -73,19 +93,37 @@ export default function App() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordStartRef = useRef<number>(0);
+  const cancelRecordingRef = useRef(false);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const activeConvIdRef = useRef<string | null>(null);
   activeConvIdRef.current = activeConvId;
 
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("messager_theme", theme);
+  }, [theme]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3000);
   }, []);
+
+  const runSafe = useCallback(
+    async (fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Action failed");
+      }
+    },
+    [showToast]
+  );
 
   const loadInitialData = useCallback(async () => {
     const [me, allUsers, convs] = await Promise.all([
@@ -111,27 +149,30 @@ export default function App() {
     });
   }, [token, client, loadInitialData]);
 
-  // Load messages when active conversation changes
   useEffect(() => {
     if (!token || !activeConvId) return;
     let cancelled = false;
-    client.listMessages(activeConvId).then((msgs) => {
-      if (cancelled) return;
-      setMessages(msgs);
-      const conv = conversations.find((c) => c.id === activeConvId);
-      if (conv && conv.unread_count === 0) {
+    client
+      .listMessages(activeConvId)
+      .then((msgs) => {
+        if (cancelled) return;
+        setMessages(msgs);
         client.markConversationRead(activeConvId).catch(() => {});
-      } else if (!conv || conv.unread_count > 0) {
-        client.markConversationRead(activeConvId).catch(() => {});
-      }
-      window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
-    });
+        window.setTimeout(
+          () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }),
+          50
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast(err instanceof Error ? err.message : "Failed to load messages");
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [activeConvId, token, client]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeConvId, token, client, showToast]);
 
-  // Real-time WebSocket connection
   useEffect(() => {
     if (!token || !user) return;
     const ws = new WebSocket(client.getWsUrl());
@@ -151,7 +192,10 @@ export default function App() {
               if (msg.sender_id !== user.id) {
                 client.markConversationRead(msg.conversation_id).catch(() => {});
               }
-              window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 40);
+              window.setTimeout(
+                () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }),
+                40
+              );
             }
             break;
           }
@@ -241,7 +285,6 @@ export default function App() {
     };
   }, [token, user?.id, client]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Recording timer
   useEffect(() => {
     if (!isRecording) return;
     const id = window.setInterval(() => {
@@ -268,6 +311,7 @@ export default function App() {
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const totalUnread = conversations.reduce((sum, c) => sum + c.unread_count, 0);
 
   const jumpToMessage = async (msgId: string, convId?: string) => {
     if (convId && convId !== activeConvId) {
@@ -288,9 +332,9 @@ export default function App() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConvId || !draft.trim()) return;
-
     const text = draft.trim();
     setDraft("");
+    setShowEmojiPicker(false);
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(
@@ -298,28 +342,30 @@ export default function App() {
       );
     }
 
-    if (editingMsg) {
-      const updated = await client.editMessage(editingMsg.id, text);
-      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-      setEditingMsg(null);
-      return;
-    }
+    await runSafe(async () => {
+      if (editingMsg) {
+        const updated = await client.editMessage(editingMsg.id, text);
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        setEditingMsg(null);
+        return;
+      }
 
-    const created = await client.sendMessage(activeConvId, {
-      type: "text",
-      content: text,
-      reply_to_id: replyTo?.id ?? null,
+      const created = await client.sendMessage(activeConvId, {
+        type: "text",
+        content: text,
+        reply_to_id: replyTo?.id ?? null,
+      });
+      setReplyTo(null);
+      setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+      window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 30);
     });
-    setReplyTo(null);
-    setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
-    window.setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 30);
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !activeConvId) return;
-    try {
+    await runSafe(async () => {
       showToast(`Uploading ${file.name}...`);
       const uploaded = await client.uploadFile(file, file.name);
       const created = await client.sendMessage(activeConvId, {
@@ -333,22 +379,16 @@ export default function App() {
       setReplyTo(null);
       setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
       showToast("Attachment sent");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Upload failed");
-    }
+    });
   };
 
-  const toggleVoiceRecording = async () => {
+  const startVoiceRecording = async () => {
     if (!activeConvId) return;
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-      return;
-    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
+      cancelRecordingRef.current = false;
       recordStartRef.current = Date.now();
       setRecordingMs(0);
 
@@ -357,22 +397,25 @@ export default function App() {
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (cancelRecordingRef.current) return;
         const durationMs = Date.now() - recordStartRef.current;
         const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
         if (blob.size === 0) return;
-        const uploaded = await client.uploadFile(blob, `voice-${Date.now()}.webm`);
-        const created = await client.sendMessage(activeConvId, {
-          type: "voice",
-          attachment_url: uploaded.url,
-          attachment_name: uploaded.name,
-          attachment_mime: uploaded.mime,
-          attachment_size: uploaded.size,
-          voice_duration_ms: durationMs,
-          reply_to_id: replyTo?.id ?? null,
+        await runSafe(async () => {
+          const uploaded = await client.uploadFile(blob, `voice-${Date.now()}.webm`);
+          const created = await client.sendMessage(activeConvId, {
+            type: "voice",
+            attachment_url: uploaded.url,
+            attachment_name: uploaded.name,
+            attachment_mime: uploaded.mime,
+            attachment_size: uploaded.size,
+            voice_duration_ms: durationMs,
+            reply_to_id: replyTo?.id ?? null,
+          });
+          setReplyTo(null);
+          setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+          showToast("Voice message sent");
         });
-        setReplyTo(null);
-        setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
-        showToast("Voice message sent");
       };
 
       mediaRecorderRef.current = recorder;
@@ -383,13 +426,22 @@ export default function App() {
     }
   };
 
+  const stopVoiceRecording = (cancel = false) => {
+    cancelRecordingRef.current = cancel;
+    mediaRecorderRef.current?.stop();
+    setIsRecording(false);
+    if (cancel) showToast("Voice recording cancelled");
+  };
+
   if (!token || !user) {
     return <AuthScreen client={client} onAuthenticated={handleAuthenticated} />;
   }
 
-  const filteredConversations = conversations.filter((c) =>
-    c.title.toLowerCase().includes(convFilter.trim().toLowerCase())
-  );
+  const filteredConversations = conversations.filter((c) => {
+    const matchesSearch = c.title.toLowerCase().includes(convFilter.trim().toLowerCase());
+    const matchesTab = convTab === "all" || c.unread_count > 0;
+    return matchesSearch && matchesTab;
+  });
 
   const otherParticipant =
     activeConv && !activeConv.is_group
@@ -402,7 +454,78 @@ export default function App() {
     .filter(Boolean);
 
   return (
-    <div className="app-shell" onClick={() => setOpenMenuMsgId(null)}>
+    <div
+      className={`app-shell ${activeConv && showInfoDrawer ? "with-drawer" : ""}`}
+      onClick={() => {
+        setOpenMenuMsgId(null);
+        setShowEmojiPicker(false);
+      }}
+    >
+      <nav className="nav-rail" aria-label="Main navigation">
+        <div className="rail-group">
+          <button
+            type="button"
+            className={`rail-btn ${convTab === "all" ? "active" : ""}`}
+            title="All Chats"
+            onClick={() => setConvTab("all")}
+          >
+            <MessageSquare size={20} />
+            {totalUnread > 0 && <span className="rail-badge">{totalUnread}</span>}
+          </button>
+          <button
+            type="button"
+            className="rail-btn"
+            title="Search Messages"
+            onClick={() => setShowSearchModal(true)}
+          >
+            <Search size={20} />
+          </button>
+          <button
+            type="button"
+            className="rail-btn"
+            title="Starred Messages"
+            onClick={() =>
+              runSafe(async () => {
+                const starred = await client.listStarredMessages();
+                setStarredModalMsgs(starred);
+              })
+            }
+          >
+            <Star size={20} />
+          </button>
+          <button
+            type="button"
+            className="rail-btn"
+            title="New Conversation"
+            onClick={() => setShowNewChat(true)}
+          >
+            <MessageSquarePlus size={20} />
+          </button>
+        </div>
+
+        <div className="rail-group">
+          <button
+            type="button"
+            className="rail-btn"
+            title={`Switch to ${theme === "dark" ? "Light" : "Dark"} mode`}
+            onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+          >
+            {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+          <button
+            type="button"
+            className="rail-btn"
+            title="Settings & Security"
+            onClick={() => setShowSettingsModal(true)}
+          >
+            <Settings size={20} />
+          </button>
+          <button type="button" className="rail-btn" title="Sign out" onClick={handleLogout}>
+            <LogOut size={20} />
+          </button>
+        </div>
+      </nav>
+
       <aside className={`sidebar ${activeConvId ? "hidden-mobile" : ""}`}>
         <div className="sidebar-header">
           <div className="user-pill">
@@ -412,29 +535,12 @@ export default function App() {
             </div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 700, fontSize: "0.95rem" }}>{user.display_name}</div>
-              <div style={{ fontSize: "0.75rem", color: "#94a3b8" }}>@{user.username}</div>
+              <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>
+                Messager • @{user.username}
+              </div>
             </div>
           </div>
           <div className="sidebar-actions">
-            <button
-              type="button"
-              className="icon-btn"
-              title="Search messages"
-              onClick={() => setShowSearchModal(true)}
-            >
-              <Search size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="Starred messages"
-              onClick={async () => {
-                const starred = await client.listStarredMessages();
-                setStarredModalMsgs(starred);
-              }}
-            >
-              <Star size={18} />
-            </button>
             <button
               type="button"
               className="icon-btn"
@@ -451,10 +557,56 @@ export default function App() {
             >
               <Settings size={18} />
             </button>
-            <button type="button" className="icon-btn" title="Sign out" onClick={handleLogout}>
-              <LogOut size={18} />
-            </button>
           </div>
+        </div>
+
+        {users.length > 0 && (
+          <div className="quick-contacts" title="Click a user to start chatting">
+            {users.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                className="quick-contact-btn"
+                onClick={() =>
+                  runSafe(async () => {
+                    const conv = await client.createConversation({
+                      participant_ids: [u.id],
+                      is_group: false,
+                    });
+                    setConversations((prev) =>
+                      prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]
+                    );
+                    setActiveConvId(conv.id);
+                  })
+                }
+              >
+                <div className="avatar" style={{ background: u.avatar_color }}>
+                  {u.display_name.slice(0, 1).toUpperCase()}
+                  {u.online && <span className="online-dot" />}
+                </div>
+                <span style={{ maxWidth: 58, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {u.display_name.split(" ")[0]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="filter-tabs">
+          <button
+            type="button"
+            className={`filter-tab ${convTab === "all" ? "active" : ""}`}
+            onClick={() => setConvTab("all")}
+          >
+            All ({conversations.length})
+          </button>
+          <button
+            type="button"
+            className={`filter-tab ${convTab === "unread" ? "active" : ""}`}
+            onClick={() => setConvTab("unread")}
+          >
+            Unread ({conversations.filter((c) => c.unread_count > 0).length})
+          </button>
         </div>
 
         <div className="search-bar-inline">
@@ -512,8 +664,22 @@ export default function App() {
       <main className={`chat-pane ${!activeConvId ? "hidden-mobile" : ""}`}>
         {!activeConv ? (
           <div className="empty-state">
-            <h2>Welcome to Messager</h2>
-            <p>Select a conversation or click the new chat icon to start messaging.</p>
+            <MessageSquare size={46} color="#10b981" />
+            <h2 style={{ margin: 0 }}>Welcome to Messager</h2>
+            <p style={{ margin: 0, maxWidth: 420 }}>
+              Pick a contact above, select a conversation, or create a new group chat.
+            </p>
+            <div className="empty-chips">
+              <span className="feature-chip">Real-time WebSockets</span>
+              <span className="feature-chip">Voice Messages</span>
+              <span className="feature-chip">Media &amp; Docs</span>
+              <span className="feature-chip">Disappearing Timers</span>
+              <span className="feature-chip">Read Receipt Privacy</span>
+              <span className="feature-chip">Reactions, Pins &amp; Stars</span>
+            </div>
+            <button type="button" className="btn-primary" onClick={() => setShowNewChat(true)}>
+              <MessageSquarePlus size={17} /> Start a Conversation
+            </button>
           </div>
         ) : (
           <>
@@ -564,10 +730,18 @@ export default function App() {
                 <button
                   type="button"
                   className="icon-btn"
-                  title="Disappearing messages & read receipts"
+                  title="Disappearing messages & settings"
                   onClick={() => setShowSettingsModal(true)}
                 >
                   <Timer size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Toggle conversation info panel"
+                  onClick={() => setShowInfoDrawer((prev) => !prev)}
+                >
+                  <PanelRight size={18} color={showInfoDrawer ? "#10b981" : undefined} />
                 </button>
               </div>
             </header>
@@ -588,9 +762,11 @@ export default function App() {
                 <button
                   type="button"
                   style={{ fontSize: "0.78rem", color: "#fbbf24" }}
-                  onClick={async () => {
-                    await client.togglePin(activeConv.pinned_messages[0].id);
-                  }}
+                  onClick={() =>
+                    runSafe(async () => {
+                      await client.togglePin(activeConv.pinned_messages[0].id);
+                    })
+                  }
                 >
                   Unpin
                 </button>
@@ -622,53 +798,70 @@ export default function App() {
                       setEditingMsg(msg);
                       setDraft(msg.content || "");
                     }}
-                    onCopy={async (msg) => {
-                      const text = msg.content || msg.attachment_name || "";
-                      await navigator.clipboard.writeText(text);
-                      showToast("Copied to clipboard");
-                    }}
+                    onCopy={(msg) =>
+                      runSafe(async () => {
+                        const text = msg.content || msg.attachment_name || "";
+                        await navigator.clipboard.writeText(text);
+                        showToast("Copied to clipboard");
+                      })
+                    }
                     onForward={(msg) => setForwardMsg(msg)}
-                    onReact={async (msg, emoji) => {
-                      const updated = await client.toggleReaction(msg.id, emoji);
-                      setMessages((prev) =>
-                        prev.map((item) => (item.id === updated.id ? updated : item))
-                      );
-                    }}
-                    onToggleStar={async (msg) => {
-                      const updated = await client.toggleStar(msg.id);
-                      setMessages((prev) =>
-                        prev.map((item) => (item.id === updated.id ? updated : item))
-                      );
-                      showToast(updated.is_starred ? "Message starred" : "Removed star");
-                    }}
-                    onTogglePin={async (msg) => {
-                      const updated = await client.togglePin(msg.id);
-                      setMessages((prev) =>
-                        prev.map((item) => (item.id === updated.id ? updated : item))
-                      );
-                      showToast(updated.is_pinned ? "Message pinned" : "Message unpinned");
-                    }}
-                    onMarkUnread={async (msg) => {
-                      await client.markAsUnread(msg.id);
-                      showToast("Marked as unread");
-                    }}
-                    onViewInfo={async (msg) => {
-                      const info = await client.getMessageInfo(msg.id);
-                      setInfoModal(info);
-                    }}
-                    onDeleteForMe={async (msg) => {
-                      await client.deleteForMe(msg.id);
-                      setMessages((prev) => prev.filter((item) => item.id !== msg.id));
-                      showToast("Deleted for you");
-                    }}
-                    onDeleteForEveryone={async (msg) => {
-                      const updated = await client.deleteForEveryone(msg.id);
-                      setMessages((prev) =>
-                        prev.map((item) => (item.id === updated.id ? updated : item))
-                      );
-                      showToast("Deleted for everyone");
-                    }}
+                    onReact={(msg, emoji) =>
+                      runSafe(async () => {
+                        const updated = await client.toggleReaction(msg.id, emoji);
+                        setMessages((prev) =>
+                          prev.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                      })
+                    }
+                    onToggleStar={(msg) =>
+                      runSafe(async () => {
+                        const updated = await client.toggleStar(msg.id);
+                        setMessages((prev) =>
+                          prev.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                        showToast(updated.is_starred ? "Message starred" : "Removed star");
+                      })
+                    }
+                    onTogglePin={(msg) =>
+                      runSafe(async () => {
+                        const updated = await client.togglePin(msg.id);
+                        setMessages((prev) =>
+                          prev.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                        showToast(updated.is_pinned ? "Message pinned" : "Message unpinned");
+                      })
+                    }
+                    onMarkUnread={(msg) =>
+                      runSafe(async () => {
+                        await client.markAsUnread(msg.id);
+                        showToast("Marked as unread");
+                      })
+                    }
+                    onViewInfo={(msg) =>
+                      runSafe(async () => {
+                        const info = await client.getMessageInfo(msg.id);
+                        setInfoModal(info);
+                      })
+                    }
+                    onDeleteForMe={(msg) =>
+                      runSafe(async () => {
+                        await client.deleteForMe(msg.id);
+                        setMessages((prev) => prev.filter((item) => item.id !== msg.id));
+                        showToast("Deleted for you");
+                      })
+                    }
+                    onDeleteForEveryone={(msg) =>
+                      runSafe(async () => {
+                        const updated = await client.deleteForEveryone(msg.id);
+                        setMessages((prev) =>
+                          prev.map((item) => (item.id === updated.id ? updated : item))
+                        );
+                        showToast("Deleted for everyone");
+                      })
+                    }
                     onJumpToMessage={(id) => jumpToMessage(id)}
+                    onPreviewImage={(url, name) => setLightboxImage({ url, name })}
                   />
                 </React.Fragment>
               ))}
@@ -679,13 +872,10 @@ export default function App() {
               <div className="composer-context">
                 <div>
                   <strong>
-                    {editingMsg
-                      ? "Editing message"
-                      : `Replying to ${replyTo?.sender_name}`}
+                    {editingMsg ? "Editing message" : `Replying to ${replyTo?.sender_name}`}
                   </strong>
-                  <div style={{ color: "#94a3b8", fontSize: "0.8rem" }}>
-                    {(editingMsg || replyTo)?.content ||
-                      `[${(editingMsg || replyTo)?.type}]`}
+                  <div style={{ color: "var(--muted)", fontSize: "0.8rem" }}>
+                    {(editingMsg || replyTo)?.content || `[${(editingMsg || replyTo)?.type}]`}
                   </div>
                 </div>
                 <button
@@ -702,79 +892,159 @@ export default function App() {
               </div>
             )}
 
-            <form className="composer" onSubmit={handleSend}>
-              <input
-                ref={fileInputRef}
-                type="file"
-                hidden
-                onChange={handleFileChange}
-              />
-              <button
-                type="button"
-                className="icon-btn"
-                title="Share media or document"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Paperclip size={19} />
-              </button>
-
-              {isRecording ? (
-                <div className="recording-pill">
-                  <span>Recording voice message... {formatDuration(recordingMs)}</span>
-                  <button type="button" onClick={toggleVoiceRecording}>
-                    <Square size={16} />
-                  </button>
+            <div className="composer-wrap" onClick={(e) => e.stopPropagation()}>
+              {showEmojiPicker && (
+                <div className="emoji-popover">
+                  {COMPOSER_EMOJIS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className="emoji-btn"
+                      onClick={() => setDraft((prev) => prev + emoji)}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
                 </div>
-              ) : (
+              )}
+
+              <form className="composer" onSubmit={handleSend}>
                 <input
-                  className="composer-input"
-                  placeholder="Type a message..."
-                  value={draft}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    if (wsRef.current?.readyState === WebSocket.OPEN && activeConvId) {
-                      wsRef.current.send(
-                        JSON.stringify({
-                          event: "typing",
-                          conversation_id: activeConvId,
-                          is_typing: e.target.value.length > 0,
-                        })
-                      );
-                    }
-                  }}
+                  ref={mediaInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  hidden
+                  onChange={handleFileChange}
                 />
-              )}
+                <input
+                  ref={docInputRef}
+                  type="file"
+                  hidden
+                  onChange={handleFileChange}
+                />
 
-              <button
-                type="button"
-                className="icon-btn"
-                title={isRecording ? "Stop and send voice" : "Record voice message"}
-                onClick={toggleVoiceRecording}
-              >
-                {isRecording ? <Square size={18} color="#ef4444" /> : <Mic size={19} />}
-              </button>
-
-              {!isRecording && (
-                <button type="submit" className="btn-primary" title="Send message">
-                  <Send size={16} />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Insert emoji"
+                  onClick={() => setShowEmojiPicker((prev) => !prev)}
+                >
+                  <Smile size={19} />
                 </button>
-              )}
-            </form>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Share photo or video"
+                  onClick={() => mediaInputRef.current?.click()}
+                >
+                  <ImageIcon size={19} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Share document or file"
+                  onClick={() => docInputRef.current?.click()}
+                >
+                  <Paperclip size={19} />
+                </button>
+
+                {isRecording ? (
+                  <div className="recording-pill">
+                    <span>Recording voice... {formatDuration(recordingMs)}</span>
+                    <div style={{ display: "flex", gap: 10 }}>
+                      <button
+                        type="button"
+                        title="Cancel recording"
+                        onClick={() => stopVoiceRecording(true)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Stop and send"
+                        onClick={() => stopVoiceRecording(false)}
+                      >
+                        <Square size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <input
+                    className="composer-input"
+                    placeholder="Type a message..."
+                    value={draft}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      if (wsRef.current?.readyState === WebSocket.OPEN && activeConvId) {
+                        wsRef.current.send(
+                          JSON.stringify({
+                            event: "typing",
+                            conversation_id: activeConvId,
+                            is_typing: e.target.value.length > 0,
+                          })
+                        );
+                      }
+                    }}
+                  />
+                )}
+
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={isRecording ? "Stop and send voice" : "Record voice message"}
+                  onClick={() => (isRecording ? stopVoiceRecording(false) : startVoiceRecording())}
+                >
+                  {isRecording ? <Send size={18} color="#10b981" /> : <Mic size={19} />}
+                </button>
+
+                {!isRecording && (
+                  <button type="submit" className="btn-primary" title="Send message">
+                    <Send size={16} />
+                  </button>
+                )}
+              </form>
+            </div>
           </>
         )}
       </main>
+
+      {activeConv && showInfoDrawer && (
+        <ChatInfoDrawer
+          conversation={activeConv}
+          messages={messages}
+          client={client}
+          onClose={() => setShowInfoDrawer(false)}
+          onJumpToMessage={(id) => jumpToMessage(id)}
+          onUpdateDisappearing={(seconds) =>
+            runSafe(async () => {
+              const updated = await client.updateDisappearing(activeConv.id, seconds);
+              setConversations((prev) =>
+                prev.map((c) => (c.id === updated.id ? updated : c))
+              );
+              showToast(
+                seconds
+                  ? `Disappearing messages: ${formatDisappearingLabel(seconds)}`
+                  : "Disappearing messages turned off"
+              );
+            })
+          }
+          onPreviewImage={(url, name) => setLightboxImage({ url, name })}
+        />
+      )}
 
       {showNewChat && (
         <NewChatModal
           users={users}
           onClose={() => setShowNewChat(false)}
-          onCreate={async (input) => {
-            const conv = await client.createConversation(input);
-            setConversations((prev) =>
-              prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]
-            );
-            setActiveConvId(conv.id);
-          }}
+          onCreate={(input) =>
+            runSafe(async () => {
+              const conv = await client.createConversation(input);
+              setConversations((prev) =>
+                prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]
+              );
+              setActiveConvId(conv.id);
+            })
+          }
         />
       )}
 
@@ -783,10 +1053,12 @@ export default function App() {
           conversations={conversations}
           message={forwardMsg}
           onClose={() => setForwardMsg(null)}
-          onForward={async (targetIds) => {
-            await client.forwardMessage(forwardMsg.id, targetIds);
-            showToast("Message forwarded");
-          }}
+          onForward={(targetIds) =>
+            runSafe(async () => {
+              await client.forwardMessage(forwardMsg.id, targetIds);
+              showToast("Message forwarded");
+            })
+          }
         />
       )}
 
@@ -818,28 +1090,60 @@ export default function App() {
           user={user}
           activeConversation={activeConv}
           onClose={() => setShowSettingsModal(false)}
-          onToggleReadReceipts={async (enabled) => {
-            const updated = await client.updateSettings({ read_receipts_enabled: enabled });
-            setUser(updated);
-            showToast(`Read receipts ${enabled ? "enabled" : "disabled"}`);
-          }}
-          onUpdateDisappearing={async (seconds) => {
-            if (!activeConv) return;
-            const updated = await client.updateDisappearing(activeConv.id, seconds);
-            setConversations((prev) =>
-              prev.map((c) => (c.id === updated.id ? updated : c))
-            );
-            showToast(
-              seconds
-                ? `Disappearing messages: ${formatDisappearingLabel(seconds)}`
-                : "Disappearing messages turned off"
-            );
-          }}
+          onToggleReadReceipts={(enabled) =>
+            runSafe(async () => {
+              const updated = await client.updateSettings({ read_receipts_enabled: enabled });
+              setUser(updated);
+              showToast(`Read receipts ${enabled ? "enabled" : "disabled"}`);
+            })
+          }
+          onUpdateDisappearing={(seconds) =>
+            runSafe(async () => {
+              if (!activeConv) return;
+              const updated = await client.updateDisappearing(activeConv.id, seconds);
+              setConversations((prev) =>
+                prev.map((c) => (c.id === updated.id ? updated : c))
+              );
+              showToast(
+                seconds
+                  ? `Disappearing messages: ${formatDisappearingLabel(seconds)}`
+                  : "Disappearing messages turned off"
+              );
+            })
+          }
           onChangePassword={async (currentPassword, newPassword) => {
             await client.changePassword(currentPassword, newPassword);
             showToast("Password updated");
           }}
         />
+      )}
+
+      {lightboxImage && (
+        <div className="modal-backdrop" onClick={() => setLightboxImage(null)}>
+          <div className="modal-card" style={{ maxWidth: "85vw" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>{lightboxImage.name}</h3>
+              <button type="button" className="icon-btn" onClick={() => setLightboxImage(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ alignItems: "center" }}>
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.name}
+                style={{ maxWidth: "100%", maxHeight: "70vh", borderRadius: 10 }}
+              />
+              <a
+                href={lightboxImage.url}
+                download={lightboxImage.name}
+                className="btn-primary"
+                style={{ textDecoration: "none" }}
+              >
+                Download Image
+              </a>
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && <div className="toast">{toast}</div>}

@@ -63,7 +63,16 @@ export class PulseChatClient {
       let detail = `HTTP ${res.status}`;
       try {
         const err = await res.json();
-        detail = err.detail || detail;
+        if (Array.isArray(err.detail)) {
+          detail = err.detail
+            .map((item: { loc?: Array<string | number>; msg?: string }) => {
+              const field = item.loc && item.loc.length > 0 ? String(item.loc[item.loc.length - 1]) : "";
+              return field && item.msg ? `${field}: ${item.msg}` : item.msg || JSON.stringify(item);
+            })
+            .join("; ");
+        } else if (typeof err.detail === "string" && err.detail.trim()) {
+          detail = err.detail;
+        }
       } catch {
         // ignore JSON parse failure
       }
