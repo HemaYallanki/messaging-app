@@ -72,6 +72,10 @@ export class PulseChatClient {
             .join("; ");
         } else if (typeof err.detail === "string" && err.detail.trim()) {
           detail = err.detail;
+        } else if (err.detail && typeof err.detail === "object") {
+          detail = JSON.stringify(err.detail);
+        } else if (typeof err.message === "string" && err.message.trim()) {
+          detail = err.message;
         }
       } catch {
         // ignore JSON parse failure
