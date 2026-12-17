@@ -31,19 +31,19 @@ def seed_demo_data() -> None:
         alice = User(
             username="alice",
             display_name="Alice Carter",
-            password_hash=hash_password("password123"),
+            password_hash=hash_password("Messager@123!"),
             avatar_color="#2563eb",
         )
         bob = User(
             username="bob",
             display_name="Bob Rivera",
-            password_hash=hash_password("password123"),
+            password_hash=hash_password("Messager@123!"),
             avatar_color="#059669",
         )
         charlie = User(
             username="charlie",
             display_name="Charlie Kim",
-            password_hash=hash_password("password123"),
+            password_hash=hash_password("Messager@123!"),
             avatar_color="#7c3aed",
         )
         db.add_all([alice, bob, charlie])
@@ -113,7 +113,7 @@ async def lifespan(_app: FastAPI):
             await reaper_task
 
 
-app = FastAPI(title="PulseChat Messaging API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Messager API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -133,7 +133,7 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "pulsechat-api"}
+    return {"status": "ok", "service": "messager-api"}
 
 
 @app.websocket("/ws")

@@ -42,7 +42,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "";
 export default function App() {
   const client = useMemo(() => new PulseChatClient(API_BASE), []);
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem("pulsechat_token"));
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem("messager_token"));
 
   const [users, setUsers] = useState<User[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -105,7 +105,7 @@ export default function App() {
     if (!token) return;
     client.setToken(token);
     loadInitialData().catch(() => {
-      localStorage.removeItem("pulsechat_token");
+      localStorage.removeItem("messager_token");
       setToken(null);
       client.setToken(null);
     });
@@ -251,14 +251,14 @@ export default function App() {
   }, [isRecording]);
 
   const handleAuthenticated = (auth: AuthResponse) => {
-    localStorage.setItem("pulsechat_token", auth.access_token);
+    localStorage.setItem("messager_token", auth.access_token);
     client.setToken(auth.access_token);
     setToken(auth.access_token);
     setUser(auth.user);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("pulsechat_token");
+    localStorage.removeItem("messager_token");
     client.setToken(null);
     setToken(null);
     setUser(null);
@@ -512,7 +512,7 @@ export default function App() {
       <main className={`chat-pane ${!activeConvId ? "hidden-mobile" : ""}`}>
         {!activeConv ? (
           <div className="empty-state">
-            <h2>Welcome to PulseChat</h2>
+            <h2>Welcome to Messager</h2>
             <p>Select a conversation or click the new chat icon to start messaging.</p>
           </div>
         ) : (
@@ -834,6 +834,10 @@ export default function App() {
                 ? `Disappearing messages: ${formatDisappearingLabel(seconds)}`
                 : "Disappearing messages turned off"
             );
+          }}
+          onChangePassword={async (currentPassword, newPassword) => {
+            await client.changePassword(currentPassword, newPassword);
+            showToast("Password updated");
           }}
         />
       )}

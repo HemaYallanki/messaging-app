@@ -1,6 +1,6 @@
-# PulseChat — Cross-Platform Messaging App (Web + Mobile)
+# Messager — Cross-Platform Messaging App (Web + Mobile)
 
-Full-stack real-time messaging monorepo built with **Python FastAPI + WebSockets**, **React (Vite) Web**, **Expo (React Native) Mobile**, **Docker Compose**, and **GitHub Actions CI/CD (GHCR)**.
+Full-stack real-time messaging monorepo built with **Python FastAPI + WebSockets**, **React (Vite) Web**, **Expo (React Native) Mobile**, **Docker Compose**, and **GitHub Actions CI/CD (GHCR)** with strong password policy and login brute-force protection.
 
 ## Supported Messaging Operations (1–18)
 

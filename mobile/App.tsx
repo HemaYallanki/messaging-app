@@ -20,6 +20,7 @@ import { Audio } from "expo-av";
 import { Ionicons } from "@expo/vector-icons";
 import {
   PulseChatClient,
+  evaluatePasswordStrength,
   formatDisappearingLabel,
   formatTime,
   type AuthResponse,
@@ -56,6 +57,8 @@ export default function App() {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   // Composer & actions
   const [draft, setDraft] = useState("");
@@ -77,7 +80,7 @@ export default function App() {
   activeConvIdRef.current = activeConvId;
 
   useEffect(() => {
-    AsyncStorage.multiGet(["pulsechat_token", "pulsechat_api_url"]).then((entries) => {
+    AsyncStorage.multiGet(["messager_token", "messager_api_url"]).then((entries) => {
       const savedToken = entries[0]?.[1];
       const savedUrl = entries[1]?.[1];
       if (savedUrl) setApiUrl(savedUrl);
@@ -100,7 +103,7 @@ export default function App() {
     if (!token) return;
     client.setToken(token);
     loadInitial().catch(() => {
-      AsyncStorage.removeItem("pulsechat_token");
+      AsyncStorage.removeItem("messager_token");
       setToken(null);
       setUser(null);
     });
@@ -192,8 +195,8 @@ export default function App() {
     try {
       const auth = await authPromise;
       await AsyncStorage.multiSet([
-        ["pulsechat_token", auth.access_token],
-        ["pulsechat_api_url", apiUrl],
+        ["messager_token", auth.access_token],
+        ["messager_api_url", apiUrl],
       ]);
       client.setToken(auth.access_token);
       setToken(auth.access_token);
@@ -317,13 +320,15 @@ export default function App() {
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
 
+  const passwordStrength = evaluatePasswordStrength(password, username);
+
   if (!token || !user) {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar style="light" />
         <View style={styles.authBox}>
-          <Text style={styles.brand}>PulseChat Mobile</Text>
-          <Text style={styles.subtitle}>All 18 messaging operations on iOS, Android &amp; Web</Text>
+          <Text style={styles.brand}>Messager</Text>
+          <Text style={styles.subtitle}>Secure messaging across iOS, Android &amp; Web</Text>
 
           <TextInput
             style={styles.input}
@@ -348,14 +353,14 @@ export default function App() {
               onPress={() => setAuthMode("register")}
             >
               <Text style={[styles.tabText, authMode === "register" && styles.tabTextActive]}>
-                Register
+                Sign Up
               </Text>
             </TouchableOpacity>
           </View>
 
           <TextInput
             style={styles.input}
-            placeholder="Username (e.g. alice)"
+            placeholder="Username"
             placeholderTextColor="#64748b"
             value={username}
             onChangeText={setUsername}
@@ -370,41 +375,68 @@ export default function App() {
               onChangeText={setDisplayName}
             />
           )}
-          <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor="#64748b"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-          />
+          <View style={styles.passwordWrap}>
+            <TextInput
+              style={[styles.input, { flex: 1, borderWidth: 0 }]}
+              placeholder="Password"
+              placeholderTextColor="#64748b"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+            />
+            <TouchableOpacity
+              style={{ paddingHorizontal: 12 }}
+              onPress={() => setShowPassword((prev) => !prev)}
+            >
+              <Ionicons name={showPassword ? "eye-off" : "eye"} size={20} color="#94a3b8" />
+            </TouchableOpacity>
+          </View>
+
+          {authMode === "register" && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Confirm Password"
+                placeholderTextColor="#64748b"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry={!showPassword}
+              />
+              <View style={styles.strengthBox}>
+                <Text style={{ color: passwordStrength.isValid ? "#10b981" : "#f59e0b", fontWeight: "700", fontSize: 12 }}>
+                  Password Security: {passwordStrength.label}
+                </Text>
+                <Text style={{ color: "#94a3b8", fontSize: 11, marginTop: 4 }}>
+                  Requires 8+ chars, uppercase, lowercase, number, and special character.
+                </Text>
+              </View>
+            </>
+          )}
 
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={() =>
+            onPress={() => {
+              if (authMode === "register") {
+                if (!passwordStrength.isValid) {
+                  Alert.alert("Weak Password", "Use 8+ chars with upper, lower, number, and special character.");
+                  return;
+                }
+                if (password !== confirmPassword) {
+                  Alert.alert("Password Mismatch", "Passwords do not match.");
+                  return;
+                }
+              }
               handleAuth(
                 authMode === "login"
                   ? client.login(username, password)
                   : client.register(username, displayName || username, password)
-              )
-            }
+              );
+            }}
           >
             <Text style={styles.primaryBtnText}>
-              {authMode === "login" ? "Sign In" : "Create Account"}
+              {authMode === "login" ? "Sign In" : "Create Secure Account"}
             </Text>
           </TouchableOpacity>
-
-          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
-            {["alice", "bob", "charlie"].map((demo) => (
-              <TouchableOpacity
-                key={demo}
-                style={styles.demoBtn}
-                onPress={() => handleAuth(client.login(demo, "password123"))}
-              >
-                <Text style={{ color: "#f8fafc", fontWeight: "600" }}>{demo}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
         </View>
       </SafeAreaView>
     );
@@ -439,7 +471,7 @@ export default function App() {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={async () => {
-                  await AsyncStorage.removeItem("pulsechat_token");
+                  await AsyncStorage.removeItem("messager_token");
                   setToken(null);
                   setUser(null);
                 }}
@@ -745,6 +777,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   primaryBtnText: { color: "#032016", fontWeight: "700", fontSize: 15 },
+  passwordWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#111827",
+    borderWidth: 1,
+    borderColor: "#273449",
+    borderRadius: 10,
+  },
+  strengthBox: {
+    backgroundColor: "#1e293b",
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#334155",
+  },
   demoBtn: {
     flex: 1,
     backgroundColor: "#1e293b",

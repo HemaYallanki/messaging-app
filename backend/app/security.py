@@ -2,7 +2,11 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
+import threading
+import time
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -13,6 +17,84 @@ from app.database import get_db
 from app.models import User
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+COMMON_WEAK_PASSWORDS = {
+    "password",
+    "password123",
+    "password123!",
+    "12345678",
+    "123456789",
+    "qwerty123",
+    "admin123",
+    "letmein123",
+    "welcome123",
+}
+
+
+def validate_password_strength(password: str, username: str | None = None) -> list[str]:
+    """Return a list of unmet password security requirements."""
+    errors: list[str] = []
+    if len(password) < 8:
+        errors.append("at least 8 characters")
+    if not re.search(r"[A-Z]", password):
+        errors.append("at least one uppercase letter")
+    if not re.search(r"[a-z]", password):
+        errors.append("at least one lowercase letter")
+    if not re.search(r"[0-9]", password):
+        errors.append("at least one number")
+    if not re.search(r"[^A-Za-z0-9]", password):
+        errors.append("at least one special character")
+    if password.strip().lower() in COMMON_WEAK_PASSWORDS:
+        errors.append("not a commonly guessed password")
+    if username:
+        clean_user = username.strip().lower()
+        if len(clean_user) >= 3 and clean_user in password.lower():
+            errors.append("must not contain your username")
+    return errors
+
+
+class LoginRateLimiter:
+    """Thread-safe in-memory brute-force lockout tracker for failed login attempts."""
+
+    def __init__(self, max_attempts: int = 5, window_sec: int = 300, lock_sec: int = 60) -> None:
+        self.max_attempts = max_attempts
+        self.window_sec = window_sec
+        self.lock_sec = lock_sec
+        self._failures: dict[str, list[float]] = defaultdict(list)
+        self._locked_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def check_allowed(self, key: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            locked_until = self._locked_until.get(key, 0.0)
+            if locked_until > now:
+                remaining = max(1, int(locked_until - now))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Too many failed login attempts. Try again in {remaining}s.",
+                )
+            if key in self._locked_until:
+                self._locked_until.pop(key, None)
+
+    def record_failure(self, key: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            cutoff = now - self.window_sec
+            recent = [ts for ts in self._failures[key] if ts > cutoff]
+            recent.append(now)
+            self._failures[key] = recent
+            if len(recent) >= self.max_attempts:
+                self._locked_until[key] = now + self.lock_sec
+                self._failures[key] = []
+
+    def reset(self, key: str) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+            self._locked_until.pop(key, None)
+
+
+login_rate_limiter = LoginRateLimiter()
 
 
 def hash_password(password: str) -> str:

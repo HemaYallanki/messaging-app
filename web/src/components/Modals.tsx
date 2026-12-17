@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import {
   DISAPPEARING_OPTIONS,
+  evaluatePasswordStrength,
   formatDateTime,
   type Conversation,
   type Message,
@@ -273,53 +274,140 @@ export const SettingsModal: React.FC<{
   onClose: () => void;
   onToggleReadReceipts: (enabled: boolean) => Promise<void>;
   onUpdateDisappearing: (seconds: number | null) => Promise<void>;
-}> = ({ user, activeConversation, onClose, onToggleReadReceipts, onUpdateDisappearing }) => (
-  <div className="modal-backdrop" onClick={onClose}>
-    <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-      <div className="modal-header">
-        <h3>Messaging Settings</h3>
-        <button type="button" className="icon-btn" onClick={onClose}>
-          <X size={18} />
-        </button>
-      </div>
-      <div className="modal-body">
-        <label className="list-row" style={{ cursor: "pointer" }}>
-          <div>
-            <div style={{ fontWeight: 600 }}>Read Receipts</div>
-            <div style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
-              If turned off, you won&apos;t send or see read timestamps in 1:1 chats.
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={user.read_receipts_enabled}
-            onChange={(e) => onToggleReadReceipts(e.target.checked)}
-          />
-        </label>
+  onChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+}> = ({
+  user,
+  activeConversation,
+  onClose,
+  onToggleReadReceipts,
+  onUpdateDisappearing,
+  onChangePassword,
+}) => {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNew, setConfirmNew] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState(false);
 
-        {activeConversation && (
-          <div className="list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-            <div style={{ fontWeight: 600 }}>
-              Disappearing Messages ({activeConversation.title})
+  const newStrength = useMemo(
+    () => evaluatePasswordStrength(newPassword, user.username),
+    [newPassword, user.username]
+  );
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(false);
+    if (!newStrength.isValid) {
+      setPwError("New password must be 8+ chars with upper, lower, number, and special char.");
+      return;
+    }
+    if (newPassword !== confirmNew) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+    try {
+      await onChangePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNew("");
+      setPwSuccess(true);
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "Failed to update password");
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Messager Settings</h3>
+          <button type="button" className="icon-btn" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <label className="list-row" style={{ cursor: "pointer" }}>
+            <div>
+              <div style={{ fontWeight: 600 }}>Read Receipts</div>
+              <div style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
+                If turned off, you won&apos;t send or see read timestamps in 1:1 chats.
+              </div>
             </div>
-            <select
-              value={activeConversation.disappearing_seconds ?? ""}
-              onChange={(e) =>
-                onUpdateDisappearing(e.target.value ? Number(e.target.value) : null)
-              }
-            >
-              {DISAPPEARING_OPTIONS.map((opt) => (
-                <option key={opt.label} value={opt.seconds ?? ""}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+            <input
+              type="checkbox"
+              checked={user.read_receipts_enabled}
+              onChange={(e) => onToggleReadReceipts(e.target.checked)}
+            />
+          </label>
+
+          {activeConversation && (
+            <div className="list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
+              <div style={{ fontWeight: 600 }}>
+                Disappearing Messages ({activeConversation.title})
+              </div>
+              <select
+                value={activeConversation.disappearing_seconds ?? ""}
+                onChange={(e) =>
+                  onUpdateDisappearing(e.target.value ? Number(e.target.value) : null)
+                }
+              >
+                {DISAPPEARING_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.seconds ?? ""}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <form
+            className="list-row"
+            style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}
+            onSubmit={handlePasswordSubmit}
+          >
+            <div style={{ fontWeight: 600 }}>Change Password</div>
+            <input
+              type="password"
+              placeholder="Current password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              required
+            />
+            <input
+              type="password"
+              placeholder="New strong password (8+ chars, A-z, 0-9, !@#)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+            />
+            <input
+              type="password"
+              placeholder="Confirm new password"
+              value={confirmNew}
+              onChange={(e) => setConfirmNew(e.target.value)}
+              required
+            />
+            {newPassword && (
+              <div style={{ fontSize: "0.78rem", color: newStrength.isValid ? "#10b981" : "#f59e0b" }}>
+                Strength: {newStrength.label}
+              </div>
+            )}
+            {pwError && <div className="error-banner">{pwError}</div>}
+            {pwSuccess && (
+              <div style={{ fontSize: "0.82rem", color: "#10b981" }}>
+                Password updated successfully.
+              </div>
+            )}
+            <button type="submit" className="btn-primary">
+              Update Password
+            </button>
+          </form>
+        </div>
       </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const SearchModal: React.FC<{
   activeConversation: Conversation | null;

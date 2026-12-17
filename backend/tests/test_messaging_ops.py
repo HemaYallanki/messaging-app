@@ -39,14 +39,14 @@ def test_all_18_messaging_operations(client: TestClient):
     # Register two fresh users (plus seeded alice/bob/charlie)
     r_u1 = client.post(
         "/api/auth/register",
-        json={"username": "u1", "display_name": "User One", "password": "secret123"},
+        json={"username": "u1", "display_name": "User One", "password": "StrongPass@123"},
     )
     assert r_u1.status_code == 201, r_u1.text
     t1 = r_u1.json()["access_token"]
 
     r_u2 = client.post(
         "/api/auth/register",
-        json={"username": "u2", "display_name": "User Two", "password": "secret123"},
+        json={"username": "u2", "display_name": "User Two", "password": "StrongPass@123"},
     )
     assert r_u2.status_code == 201, r_u2.text
     t2 = r_u2.json()["access_token"]
@@ -54,7 +54,7 @@ def test_all_18_messaging_operations(client: TestClient):
 
     r_u3 = client.post(
         "/api/auth/register",
-        json={"username": "u3", "display_name": "User Three", "password": "secret123"},
+        json={"username": "u3", "display_name": "User Three", "password": "StrongPass@123"},
     )
     assert r_u3.status_code == 201
     t3 = r_u3.json()["access_token"]
@@ -304,3 +304,57 @@ def test_all_18_messaging_operations(client: TestClient):
         f"/api/conversations/{conv12_id}/messages", headers=_auth_headers(t1)
     ).json()
     assert all(m["id"] != exp_msg["id"] for m in after_exp)
+
+
+def test_password_security_and_rate_limiting(client: TestClient):
+    # Weak passwords rejected
+    for weak in ["short", "alllowercase1!", "NOLOWERCASE1!", "NoDigitsHere!", "NoSpecialChar1", "secuser@123"]:
+        res = client.post(
+            "/api/auth/register",
+            json={"username": "secuser", "display_name": "Sec User", "password": weak},
+        )
+        assert res.status_code == 422, f"Expected 422 for weak password {weak!r}, got {res.status_code}"
+
+    # Strong registration succeeds
+    ok = client.post(
+        "/api/auth/register",
+        json={"username": "secuser", "display_name": "Sec User", "password": "VaultKey#2026"},
+    )
+    assert ok.status_code == 201, ok.text
+    token = ok.json()["access_token"]
+
+    # Change password enforces strength and rotates credentials
+    bad_cp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "VaultKey#2026", "new_password": "weak"},
+        headers=_auth_headers(token),
+    )
+    assert bad_cp.status_code == 422
+
+    good_cp = client.post(
+        "/api/auth/change-password",
+        json={"current_password": "VaultKey#2026", "new_password": "VaultKey#2027!"},
+        headers=_auth_headers(token),
+    )
+    assert good_cp.status_code == 200
+
+    # Login with new password works
+    new_login = client.post(
+        "/api/auth/login",
+        json={"username": "secuser", "password": "VaultKey#2027!"},
+    )
+    assert new_login.status_code == 200
+
+    # 5 failed logins trigger 429 rate-limit lockout
+    for _ in range(5):
+        fail = client.post(
+            "/api/auth/login",
+            json={"username": "secuser", "password": "WrongPassword!1"},
+        )
+        assert fail.status_code == 401
+
+    locked = client.post(
+        "/api/auth/login",
+        json={"username": "secuser", "password": "VaultKey#2027!"},
+    )
+    assert locked.status_code == 429

@@ -87,6 +87,13 @@ export class PulseChatClient {
     });
   }
 
+  changePassword(current_password: string, new_password: string): Promise<{ status: string }> {
+    return this.request<{ status: string }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  }
+
   getMe(): Promise<User> {
     return this.request<User>("/api/users/me");
   }
